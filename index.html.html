@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>雲境 Cloud Realm | 專業管理版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #020617; color: #f1f5f9; font-family: system-ui, sans-serif; overflow: hidden; }
+        .glass { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.1); }
+        .user-msg { background: #2563eb; border-radius: 18px 18px 4px 18px; }
+        .ai-msg { background: rgba(255,255,255,0.05); border-radius: 18px 18px 18px 4px; border: 1px solid rgba(255,255,255,0.05); }
+        .todo-item { background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.05); transition: all 0.3s; }
+        .todo-item:hover { background: rgba(255, 255, 255, 0.08); transform: translateX(5px); }
+        .badge-high { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.3); }
+        .badge-mid { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.3); }
+        .badge-low { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.3); }
+        .custom-scroll::-webkit-scrollbar { width: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 10px; }
+    </style>
+</head>
+<body class="h-screen w-screen flex p-4 gap-4">
+
+    <div class="glass flex-[2] rounded-[2.5rem] flex flex-col overflow-hidden shadow-2xl">
+        <div class="p-6 border-b border-white/5 flex justify-between items-center">
+            <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-700 flex items-center justify-center text-xl shadow-lg">☁️</div>
+                <div>
+                    <h1 class="font-bold text-xl tracking-tight text-white">雲境 | Cloud Realm</h1>
+                    <p id="modelStatus" class="text-[9px] text-indigo-400 font-mono tracking-widest uppercase">Priority Engine Active</p>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <input type="password" id="apiKey" onchange="saveConfig()" placeholder="API Key" class="bg-white/5 border border-white/10 p-2.5 rounded-xl text-xs w-48 outline-none focus:border-indigo-500">
+                <button onclick="clearMemory()" class="bg-red-500/10 hover:bg-red-500/20 text-red-400 px-3 py-1 rounded-xl text-[10px] border border-red-500/20 transition-all">重置系統</button>
+            </div>
+        </div>
+
+        <div id="chatbox" class="flex-1 overflow-y-auto p-6 space-y-6 custom-scroll"></div>
+
+        <div id="imagePreviewContainer" class="hidden px-6 pb-2">
+            <div class="relative inline-block">
+                <img id="imagePreview" src="" class="h-20 w-20 object-cover rounded-xl border border-white/10">
+                <button onclick="clearImage()" class="absolute -top-2 -right-2 bg-red-500 text-white w-5 h-5 rounded-full text-[10px] flex items-center justify-center">×</button>
+            </div>
+        </div>
+
+        <div class="p-6 bg-black/20 border-t border-white/5">
+            <div class="flex gap-3 items-center">
+                <button onclick="document.getElementById('fileInput').click()" class="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-xl hover:bg-white/10 transition-all">🖼️</button>
+                <input type="file" id="fileInput" accept="image/*" class="hidden" onchange="handleFileSelect()">
+                <input type="text" id="userInput" onkeypress="if(event.key==='Enter') startChat()" placeholder="告訴雲境任務細節（如：這很急...）" class="flex-1 bg-white/5 border border-white/10 p-4 rounded-2xl text-sm outline-none focus:border-indigo-500">
+                <button onclick="startChat()" class="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg active:scale-95 transition-all">➔</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="glass w-80 rounded-[2.5rem] flex flex-col overflow-hidden shadow-2xl hidden md:flex">
+        <div class="p-6 border-b border-white/5 bg-white/5">
+            <h2 class="font-bold text-sm tracking-widest text-indigo-400">任務看板</h2>
+            <p class="text-[9px] text-white/20 uppercase tracking-tighter">Sorted by Priority</p>
+        </div>
+        <div id="todoList" class="flex-1 overflow-y-auto p-4 space-y-2 custom-scroll"></div>
+        <div class="p-4 text-center border-t border-white/5 text-[10px] text-white/20">
+            優先級越高，排列越靠前
+        </div>
+    </div>
+
+    <script>
+        let currentModel = null;
+        let selectedFile = null;
+        let chatHistory = [];
+        let tasks = [];
+
+        window.onload = () => {
+            const savedKey = localStorage.getItem('cloud_realm_key');
+            if (savedKey) document.getElementById('apiKey').value = savedKey;
+
+            const savedHistory = localStorage.getItem('cloud_realm_history');
+            if (savedHistory) { chatHistory = JSON.parse(savedHistory); renderHistory(); }
+            else { addAiBubble("歡迎回到雲境。我現在可以識別任務的急迫性，並為你自動排序。"); }
+
+            const savedTasks = localStorage.getItem('cloud_realm_tasks');
+            if (savedTasks) { tasks = JSON.parse(savedTasks); renderTasks(); }
+        };
+
+        function saveConfig() { localStorage.setItem('cloud_realm_key', document.getElementById('apiKey').value.trim()); }
+        function clearMemory() { if (confirm("完全重置？")) { localStorage.clear(); location.reload(); } }
+
+        function handleFileSelect() {
+            selectedFile = document.getElementById('fileInput').files[0];
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                document.getElementById('imagePreview').src = e.target.result;
+                document.getElementById('imagePreviewContainer').classList.remove('hidden');
+            };
+            reader.readAsDataURL(selectedFile);
+        }
+
+        function clearImage() {
+            selectedFile = null;
+            document.getElementById('fileInput').value = '';
+            document.getElementById('imagePreviewContainer').classList.add('hidden');
+        }
+
+        function addAiBubble(text) {
+            const chatbox = document.getElementById('chatbox');
+            chatbox.innerHTML += `<div class="ai-msg p-4 max-w-[85%] text-sm border border-white/5 text-slate-200 leading-relaxed">${text.replace(/\n/g, '<br>')}</div>`;
+            chatbox.scrollTop = chatbox.scrollHeight;
+        }
+
+        function renderHistory() {
+            const chatbox = document.getElementById('chatbox');
+            chatbox.innerHTML = '';
+            chatHistory.forEach(msg => {
+                if (msg.role === 'user') chatbox.innerHTML += `<div class="flex justify-end"><div class="user-msg p-4 max-w-[85%] text-sm text-white">${msg.text}</div></div>`;
+                else addAiBubble(msg.text);
+            });
+        }
+
+        function renderTasks() {
+            const list = document.getElementById('todoList');
+            list.innerHTML = '';
+            
+            // 權重排序：高(3) > 中(2) > 低(1)
+            const pMap = { "高": 3, "中": 2, "低": 1 };
+            tasks.sort((a, b) => (pMap[b.priority] || 0) - (pMap[a.priority] || 0));
+
+            tasks.forEach((task, index) => {
+                const badgeClass = task.priority === '高' ? 'badge-high' : task.priority === '中' ? 'badge-mid' : 'badge-low';
+                list.innerHTML += `
+                    <div class="todo-item p-3 rounded-xl flex flex-col gap-2">
+                        <div class="flex items-center gap-3">
+                            <input type="checkbox" ${task.done ? 'checked' : ''} onchange="toggleTask(${index})" class="w-4 h-4 rounded border-white/20 bg-transparent">
+                            <span class="flex-1 text-[11px] ${task.done ? 'line-through opacity-30' : ''}">${task.text}</span>
+                            <button onclick="deleteTask(${index})" class="text-white/10 hover:text-red-400 transition-colors">×</button>
+                        </div>
+                        <div class="flex">
+                            <span class="text-[8px] px-2 py-0.5 rounded-full font-bold ${badgeClass}">${task.priority || '中'}</span>
+                        </div>
+                    </div>`;
+            });
+            localStorage.setItem('cloud_realm_tasks', JSON.stringify(tasks));
+        }
+
+        function toggleTask(index) { tasks[index].done = !tasks[index].done; renderTasks(); }
+        function deleteTask(index) { tasks.splice(index, 1); renderTasks(); }
+
+        async function startChat() {
+            const key = document.getElementById('apiKey').value.trim();
+            const input = document.getElementById('userInput');
+            const userText = input.value.trim();
+            if (!key || (!userText && !selectedFile)) return;
+
+            document.getElementById('chatbox').innerHTML += `<div class="flex justify-end"><div class="user-msg p-4 max-w-[85%] text-sm text-white">${userText || "(發送圖片)"}</div></div>`;
+            const loadingId = 'loading-' + Date.now();
+            addAiBubble(`<span id="${loadingId}" class="animate-pulse">雲境正在權衡任務優先級...</span>`);
+            input.value = '';
+
+            try {
+                if (!currentModel) {
+                    const list = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`)).json();
+                    currentModel = list.models.find(m => m.name.includes('gemini-3'))?.name || list.models[0].name;
+                }
+
+                // 核心 Prompt 更新：要求判定優先級
+                let prompt = `你是一位全能的雲端助理「雲境」。
+                任務：請根據使用者的內容（文字或圖片）回答，並判斷其中是否包含待辦事項。
+                針對每個任務，請判定優先級（高、中、低）。
+                回答格式：
+                1. 簡短專業的中文回答。
+                2. 使用「---」分隔符。
+                3. JSON 格式列表：[{"text": "任務", "priority": "高|中|低"}]。
+                
+                內容：${userText}`;
+
+                let parts = [{ text: prompt }];
+                if (selectedFile) {
+                    const base64 = await new Promise(r => {
+                        const reader = new FileReader();
+                        reader.onload = () => r(reader.result.split(',')[1]);
+                        reader.readAsDataURL(selectedFile);
+                    });
+                    parts.push({ inline_data: { mime_type: selectedFile.type, data: base64 } });
+                }
+
+                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${currentModel}:generateContent?key=${key}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts }] })
+                });
+
+                const data = await res.json();
+                document.getElementById(loadingId).parentElement.remove();
+
+                if (data.candidates) {
+                    const fullText = data.candidates[0].content.parts[0].text;
+                    const [aiSaying, jsonPart] = fullText.split('---');
+                    addAiBubble(aiSaying.trim());
+
+                    if (jsonPart) {
+                        try {
+                            const newTasks = JSON.parse(jsonPart.match(/\[.*\]/s)[0]);
+                            tasks = [...tasks, ...newTasks.map(t => ({...t, done: false}))];
+                            renderTasks();
+                        } catch(e) { console.error("JSON 解析失敗"); }
+                    }
+
+                    chatHistory.push({ role: 'user', text: userText || "(發送圖片)" });
+                    chatHistory.push({ role: 'ai', text: aiSaying.trim() });
+                    localStorage.setItem('cloud_realm_history', JSON.stringify(chatHistory.slice(-15)));
+                }
+            } catch (e) { addAiBubble("⚠️ 雲端通訊異常：" + e.message); }
+            clearImage();
+        }
+    </script>
+</body>
+</html>
